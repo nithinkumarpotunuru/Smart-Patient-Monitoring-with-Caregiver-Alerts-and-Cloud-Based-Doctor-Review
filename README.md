@@ -72,8 +72,7 @@ flowchart TD
     K --> F
 ```
 
-<details>
-<summary><b>Alarm logic</b></summary>
+### Alarm logic
 
 ```mermaid
 stateDiagram-v2
@@ -90,10 +89,8 @@ stateDiagram-v2
 | SpO₂ low | 94 % | SpO₂ < 94 | SpO₂ ≥ 96 |
 
 An active alarm stays on if the finger is removed. The buzzer pulses 300 ms on, 300 ms off. The defaults are illustrative, not clinical advice.
-</details>
 
-<details>
-<summary><b>Source layout</b></summary>
+### Source layout
 
 | Files (in `firmware/`) | Role |
 |---|---|
@@ -106,7 +103,6 @@ An active alarm stays on if the finger is removed. The buzzer pulses 300 ms on, 
 | `esp01.c`, `uart.c` | ThingSpeak client and serial drivers |
 | `i2c.c`, `spi1.c` (drives SPI0), `oled.c`, `board.c` | Peripheral drivers |
 | `Startup.s` | Keil startup: 60 MHz CPU clock, 15 MHz PCLK |
-</details>
 
 ## 🔌 Hardware and wiring
 
