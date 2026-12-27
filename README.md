@@ -5,25 +5,29 @@
 Bare-metal firmware that reads heart rate (HR) and SpO₂ from a MAX30102, shows them on an OLED, sounds a local alarm on persistent abnormal values, logs to ThingSpeak and accepts threshold changes locally or remotely.
 
 
-![System diagram](https://github.com/nithinkumarpotunuru/Smart-Patient-Monitoring-with-Caregiver-Alerts-and-Cloud-Based-Doctor-Review/blob/main/project-images/Block_Diagram.png)
-
-
 ## 📑 Contents
 
-1. [✨ Features](#-features)
-2. [🧩 Architecture](#-architecture)
-3. [🔄 Execution flows](#-execution-flows)
-4. [📂 Project structure](#-project-structure)
-5. [🔌 Hardware and wiring](#-hardware-and-wiring)
-6. [🚀 Quick start](#-quick-start)
-7. [🎛 Operating guide](#-operating-guide)
-8. [☁ ThingSpeak setup](#-thingspeak-setup)
-9. [🧪 Testing](#-testing)
-10. [📸 Output results](#-output-results)
-11. [🛠 Troubleshooting](#-troubleshooting)
-12. [⚠ Limitations and known issues](#-limitations-and-known-issues)
-13. [🔭 Future scope](#-future-scope)
-14. [👤 Author](#-author)
+1. [Block Diagram](#-block-diagram)
+2. [✨ Features](#-features)
+3. [🧩 Architecture](#-architecture)
+4. [🔄 Execution flows](#-execution-flows)
+5. [📂 Project structure](#-project-structure)
+6. [🔌 Hardware and wiring](#-hardware-and-wiring)
+7. [🚀 Quick start](#-quick-start)
+8. [🎛 Operating guide](#-operating-guide)
+9. [☁ ThingSpeak setup](#-thingspeak-setup)
+10. [🧪 Testing](#-testing)
+11. [📸 Output results](#-output-results)
+12. [🛠 Troubleshooting](#-troubleshooting)
+13. [⚠ Limitations and known issues](#-limitations-and-known-issues)
+14. [🔭 Future scope](#-future-scope)
+15. [👤 Author](#-author)
+
+
+
+### Block diagram
+________________________________________________________________________________________________________________________________________________
+<img src="https://github.com/nithinkumarpotunuru/Smart-Patient-Monitoring-with-Caregiver-Alerts-and-Cloud-Based-Doctor-Review/blob/main/project-images/Block_Diagram.png" alt="System diagram" width="600" height="400">
 
 ## ✨ Features
 
