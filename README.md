@@ -4,10 +4,8 @@
 
 Bare-metal firmware that reads heart rate (HR) and SpO₂ from a MAX30102, shows them on an OLED, sounds a local alarm on persistent abnormal values, logs to ThingSpeak and accepts threshold changes locally or remotely.
 
-> [!WARNING]
-> Educational prototype only. It is **not a medical device**. The SpO₂ estimate is uncalibrated. Never use it for diagnosis or patient care.
 
-![System diagram](docs/images/system_diagram.png)
+![System diagram](https://github.com/nithinkumarpotunuru/Smart-Patient-Monitoring-with-Caregiver-Alerts-and-Cloud-Based-Doctor-Review/blob/main/project-images/Block_Diagram.png)
 
 *Concept illustration. The firmware does not implement the “scheduled alerts” mentioned in this image.*
 
@@ -15,17 +13,17 @@ Bare-metal firmware that reads heart rate (HR) and SpO₂ from a MAX30102, shows
 
 1. [✨ Features](#-features)
 2. [🧩 Architecture](#-architecture)
-3. [🔌 Hardware and wiring](#-hardware-and-wiring)
-4. [🚀 Quick start](#-quick-start)
-5. [🎛 Operating guide](#-operating-guide)
-6. [🖥 OLED screens](#-oled-screens)
-7. [☁ ThingSpeak setup](#-thingspeak-setup)
-8. [🧪 Testing](#-testing)
-9. [📸 Output results](#-output-results)
-10. [🛠 Troubleshooting](#-troubleshooting)
-11. [⚠ Limitations and known issues](#-limitations-and-known-issues)
-12. [🔭 Future scope](#-future-scope)
-13. [🤝 Contributing](#-contributing)
+3. [🔄 Execution flows](#-execution-flows)
+4. [📂 Project structure](#-project-structure)
+5. [🔌 Hardware and wiring](#-hardware-and-wiring)
+6. [🚀 Quick start](#-quick-start)
+7. [🎛 Operating guide](#-operating-guide)
+8. [☁ ThingSpeak setup](#-thingspeak-setup)
+9. [🧪 Testing](#-testing)
+10. [📸 Output results](#-output-results)
+11. [🛠 Troubleshooting](#-troubleshooting)
+12. [⚠ Limitations and known issues](#-limitations-and-known-issues)
+13. [🔭 Future scope](#-future-scope)
 14. [👤 Author](#-author)
 
 ## ✨ Features
@@ -55,23 +53,6 @@ flowchart LR
     TS <--> USER[Caregiver / Doctor]
 ```
 
-### Execution flow
-
-```mermaid
-flowchart TD
-    A([Power on]) --> B[Init GPIO, timer, buzzer test]
-    B --> C[Init EINT0, UART, I2C, SPI, RTC, keypad]
-    C --> D[Load thresholds from EEPROM]
-    D --> E[Init OLED, MAX30102, ESP-01]
-    E --> F[Poll sensor every 25 ms]
-    F --> G[Back up date if changed]
-    G --> H[Evaluate alert and drive LED/buzzer]
-    H --> I[Scan keypad and run menu]
-    I --> J[Advance ESP-01 state machine]
-    J --> K[Refresh OLED every 350 ms]
-    K --> F
-```
-
 ### Alarm logic
 
 ```mermaid
@@ -90,19 +71,342 @@ stateDiagram-v2
 
 An active alarm stays on if the finger is removed. The buzzer pulses 300 ms on, 300 ms off. The defaults are illustrative, not clinical advice.
 
-### Source layout
 
-| Files (in `firmware/`) | Role |
+## 🔄 Execution flows
+
+### 1. Boot sequence
+
+Runs once after reset, before the main loop.
+
+```mermaid
+flowchart TD
+    A([Reset]) --> B["Startup.s sets 60 MHz CPU clock"]
+    B --> C["init_board sets 15 MHz PCLK, Timer0 and pins"]
+    C --> D["Buzzer and LED test, 350 ms"]
+    D --> E["Enable EINT0, UART, I2C and SPI"]
+    E --> F["RTC and keypad init"]
+    F --> G["Load thresholds from EEPROM"]
+    G --> H["Reset alert, PPG and menu state"]
+    H --> I["Init OLED, MAX30102 and ESP-01"]
+    I --> J([Enter main loop])
+```
+
+### 2. Main loop
+
+One cooperative loop with no operating system.
+
+```mermaid
+flowchart TD
+    A([Loop start]) --> B{"25 ms passed?"}
+    B -- Yes --> C["Read sensor FIFO"]
+    B -- No --> D
+    C --> D{"Sensor failed and 3 s passed?"}
+    D -- Yes --> E["Reinitialise sensor"]
+    D -- No --> F
+    E --> F["RTC date backup task"]
+    F --> G["Get latest measurement"]
+    G --> H["Update alert, LED and buzzer"]
+    H --> I["Scan keypad and run menu"]
+    I --> J["Run ESP-01 task"]
+    J --> K{"350 ms passed?"}
+    K -- Yes --> L["Redraw OLED"]
+    K -- No --> A
+    L --> A
+```
+
+### 3. Sensor signal processing
+
+Evaluated once per second over the last 250 samples (5 s).
+
+```mermaid
+flowchart TD
+    A["Red and IR samples at 50 per second"] --> B{"250 samples stored?"}
+    B -- No --> A
+    B -- Yes --> C{"Mean IR at least 40000?"}
+    C -- No --> X["No finger"]
+    C -- Yes --> D{"Signal strong and varying enough?"}
+    D -- No --> Y["Reading invalid"]
+    D -- Yes --> E["SpO2 = 110 - 25 x ratio"]
+    E --> F{"SpO2 in 70 to 100?"}
+    F -- No --> Y
+    F -- Yes --> G["Smooth IR and find peaks"]
+    G --> H{"At least 3 usable peaks?"}
+    H -- No --> Y
+    H -- Yes --> I["HR from average peak interval"]
+    I --> J{"HR in 40 to 200?"}
+    J -- No --> Y
+    J -- Yes --> K["Valid measurement"]
+```
+
+### 4. Alert decision
+
+HR and SpO₂ are counted separately.
+
+```mermaid
+flowchart TD
+    A["New measurement"] --> B{"Valid and new?"}
+    B -- No --> Z["Keep previous alarm state"]
+    B -- Yes --> C{"Outside limits?"}
+    C -- Yes --> D["Count abnormal results"]
+    D --> E{"3 in a row of the same type?"}
+    E -- Yes --> F["Set alarm code"]
+    E -- No --> Z
+    C -- No --> G{"Alarm on and inside recovery margin?"}
+    G -- No --> Z
+    G -- Yes --> H["Count recovered results"]
+    H --> I{"3 in a row?"}
+    I -- Yes --> J["Clear alarm code"]
+    I -- No --> Z
+```
+
+The margin is 3 BPM for HR and 2 % for SpO₂. The LED stays on and the buzzer pulses while either code is set.
+
+### 5. Interrupts
+
+The ISRs only record events. The main loop does the work.
+
+```mermaid
+sequenceDiagram
+    participant SW as Switch
+    participant ISR as Interrupt handlers
+    participant App as Main loop
+    participant ESP as ESP-01
+    SW->>ISR: Falling edge on EINT0
+    ISR->>ISR: Debounce 150 ms and set flag
+    App->>ISR: Take and clear flag
+    App->>App: Open admin login
+    ESP->>ISR: UART0 byte received
+    ISR->>ISR: Store in 1024 byte ring buffer
+    App->>ISR: Read buffered bytes
+```
+
+### 6. Keypad menu
+
+Any menu screen returns home after 15 s without a key.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Home
+    Home --> Login: EINT0 pressed
+    Login --> Menu: correct PIN
+    Login --> Login: wrong PIN, lock after 3
+    Login --> Home: back key or idle
+    Menu --> Threshold: A, B or C
+    Menu --> Date: D
+    Menu --> Home: back key or idle
+    Threshold --> Home: valid value saved
+    Threshold --> Menu: back key
+    Date --> DateField: A, B or C
+    Date --> Time: D
+    DateField --> Date: saved or back
+    Time --> TimeField: A, B or C
+    TimeField --> Time: saved or back
+    Time --> Date: back key
+    Date --> Menu: back key
+```
+
+### 7. Threshold save
+
+Two EEPROM slots are used in turn, so a failed write keeps the previous record.
+
+```mermaid
+flowchart TD
+    A["New value from keypad or cloud"] --> B{"Within range and newer version?"}
+    B -- No --> R["Reject"]
+    B -- Yes --> C["Pack record with CRC32"]
+    C --> D["Write to the other slot"]
+    D --> E{"Read back and verify?"}
+    E -- No --> F["Keep old thresholds"]
+    E -- Yes --> G["Activate new thresholds"]
+    G --> H{"Changed from keypad?"}
+    H -- Yes --> I["Queue write to control channel"]
+    H -- No --> J([Done])
+    I --> J
+```
+
+### 8. RTC startup
+
+The EEPROM restores the date only.
+
+```mermaid
+flowchart TD
+    A["Power RTC and select 32 kHz clock"] --> B["Read newest EEPROM date"]
+    B --> C{"Backup found?"}
+    C -- Yes --> D{"RTC invalid or older than backup?"}
+    D -- Yes --> E["Restore date from EEPROM"]
+    D -- No --> F["Keep RTC date"]
+    C -- No --> G{"RTC date valid?"}
+    E --> H([RTC valid])
+    F --> H
+    G -- Yes --> I["Save date to EEPROM"]
+    I --> H
+    G -- No --> J([RTC invalid, see known issue 1])
+```
+
+### 9. ESP-01 connection
+
+A state machine sends one AT command and checks for the reply on later loops.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Retry
+    Retry --> CheckAT: wait over
+    CheckAT --> EchoOff: OK
+    EchoOff --> SetMode: OK
+    SetMode --> JoinWiFi: OK
+    JoinWiFi --> SingleLink: OK
+    SingleLink --> Ready: OK
+    Ready --> Connect: job due
+    Connect --> WaitPrompt: connected
+    WaitPrompt --> Sending: prompt received
+    Sending --> WaitReply: SEND OK
+    WaitReply --> Ready: connection closed
+```
+
+On an error, timeout, lost link or receive overflow the driver goes back to `Retry` and waits 8 s.
+
+### 10. Cloud job priority
+
+Checked only when the ESP-01 is ready.
+
+```mermaid
+flowchart TD
+    A([Ready]) --> B{"Local change pending and 60 s since last try?"}
+    B -- Yes --> C["Write thresholds to control channel"]
+    B -- No --> D{"20 s since last upload slot?"}
+    D -- Yes --> E{"Fresh valid reading?"}
+    E -- Yes --> F["Upload patient data"]
+    E -- No --> G["Skip this upload"]
+    D -- No --> H{"60 s since last poll?"}
+    H -- Yes --> I["Read control channel"]
+    H -- No --> A
+```
+
+### 11. Remote threshold update
+
+From the doctor or caregiver to the device.
+
+```mermaid
+sequenceDiagram
+    participant U as Authorized user
+    participant T as ThingSpeak
+    participant M as LPC2148
+    participant E as EEPROM
+    U->>T: Write fields 1 to 5
+    M->>T: Read latest entry
+    T-->>M: JSON reply
+    M->>M: Check status, ranges and version
+    alt Accepted
+        M->>E: Save and verify
+    else Rejected
+        M->>M: Keep current limits
+    end
+```
+
+## 📂 Project structure
+
+```text
+.
+├── README.md
+├── .gitignore
+├── project-src_codes/
+│   ├── Startup.s
+│   ├── main.c
+│   ├── app_config.h
+│   ├── types.h
+│   ├── lpc2148_regs.h
+│   ├── board.c / board.h
+│   ├── i2c.c / i2c.h
+│   ├── spi1.c / spi.h
+│   ├── uart.c / uart.h
+│   ├── max30102.c / max30102.h
+│   ├── ppg.c / ppg.h
+│   ├── alert.c / alert.h
+│   ├── oled.c / oled.h
+│   ├── menu.c / menu.h / ui.h
+│   ├── keypad.c / keypad.h / keypad_defines.h
+│   ├── interrupt.c / interrupt.h
+│   ├── settings.c / settings.h
+│   ├── rtc.c / rtc.h
+│   ├── rtc_backup.c / rtc_backup.h
+│   ├── esp01.c / esp01.h / wifi.h
+│   └── majornithin.uvproj
+├── project-images/
+│   ├── 00_ALL_OLED_SCREENS_OVERVIEW.png
+│   ├── 01_01_power_on_home.png
+│   ├── 02_02_interrupt_admin_login.png
+│   ├── 03_03_pin_entered.png
+│   ├── 04_04_configuration_menu.png
+│   ├── 05_05_edit_high_hr.png
+│   ├── 06_06_edit_low_hr.png
+│   ├── 07_07_edit_spo2_low.png
+│   ├── 08_08_edit_date_menu.png
+│   ├── 09_09_edit_day.png
+│   ├── 10_10_edit_month.png
+│   ├── 11_11_edit_year.png
+│   ├── 12_12_edit_time_menu.png
+│   ├── 13_13_edit_hour.png
+│   ├── 14_14_edit_minute.png
+│   ├── 15_15_edit_second.png
+│   ├── 16_16_saved_confirmation.png
+│   └── system_diagram.png
+└── tests/
+    ├── test_logic.c
+    └── stubs/stub.c
+```
+
+### Files in `project-src_codes`
+
+**Startup & application**
+
+| File | Purpose |
 |---|---|
-| `main.c` | Initialisation and main loop |
-| `app_config.h` | Pins, timing, Wi-Fi and API settings |
-| `max30102.c`, `ppg.c` | Sensor driver and HR/SpO₂ estimator |
-| `alert.c` | Alarm logic and outputs |
-| `menu.c`, `keypad.c`, `interrupt.c` | User interface |
-| `settings.c`, `rtc.c`, `rtc_backup.c` | Persistent thresholds and time |
-| `esp01.c`, `uart.c` | ThingSpeak client and serial drivers |
-| `i2c.c`, `spi1.c` (drives SPI0), `oled.c`, `board.c` | Peripheral drivers |
-| `Startup.s` | Keil startup: 60 MHz CPU clock, 15 MHz PCLK |
+| [`Startup.s`](project-src_codes/Startup.s) | Keil startup code, vectors, PLL to 60 MHz |
+| [`main.c`](project-src_codes/main.c) | Initialisation and cooperative main loop |
+| [`app_config.h`](project-src_codes/app_config.h) | Pins, timing, Wi-Fi and API settings |
+| [`types.h`](project-src_codes/types.h) | Shared data types |
+| [`lpc2148_regs.h`](project-src_codes/lpc2148_regs.h) | Register definitions |
+
+**Board and drivers**
+
+| File | Purpose |
+|---|---|
+| [`board.c`](project-src_codes/board.c), [`board.h`](project-src_codes/board.h) | Pin setup, 1 ms timer, LED, buzzer |
+| [`i2c.c`](project-src_codes/i2c.c), [`i2c.h`](project-src_codes/i2c.h) | I2C0 master |
+| [`spi1.c`](project-src_codes/spi1.c), [`spi.h`](project-src_codes/spi.h) | SPI0 master for the EEPROM |
+| [`uart.c`](project-src_codes/uart.c), [`uart.h`](project-src_codes/uart.h) | UART0 (ESP-01) and UART1 (debug) |
+
+**Sensing and alerts**
+
+| File | Purpose |
+|---|---|
+| [`max30102.c`](project-src_codes/max30102.c), [`max30102.h`](project-src_codes/max30102.h) | Sensor setup and FIFO reading |
+| [`ppg.c`](project-src_codes/ppg.c), [`ppg.h`](project-src_codes/ppg.h) | HR and SpO₂ estimation |
+| [`alert.c`](project-src_codes/alert.c), [`alert.h`](project-src_codes/alert.h) | Alarm confirmation, recovery, outputs |
+
+**User interface**
+
+| File | Purpose |
+|---|---|
+| [`oled.c`](project-src_codes/oled.c), [`oled.h`](project-src_codes/oled.h) | SSD1306 driver and font |
+| [`menu.c`](project-src_codes/menu.c), [`menu.h`](project-src_codes/menu.h), [`ui.h`](project-src_codes/ui.h) | Home screen, PIN login, menus |
+| [`keypad.c`](project-src_codes/keypad.c), [`keypad.h`](project-src_codes/keypad.h), [`keypad_defines.h`](project-src_codes/keypad_defines.h) | Keypad scan and debounce |
+| [`interrupt.c`](project-src_codes/interrupt.c), [`interrupt.h`](project-src_codes/interrupt.h) | EINT0 switch interrupt |
+
+**Storage and time**
+
+| File | Purpose |
+|---|---|
+| [`settings.c`](project-src_codes/settings.c), [`settings.h`](project-src_codes/settings.h) | Thresholds in EEPROM with CRC32 |
+| [`rtc.c`](project-src_codes/rtc.c), [`rtc.h`](project-src_codes/rtc.h) | On-chip real-time clock |
+| [`rtc_backup.c`](project-src_codes/rtc_backup.c), [`rtc_backup.h`](project-src_codes/rtc_backup.h) | Date backup in EEPROM |
+
+**Cloud and project**
+
+| File | Purpose |
+|---|---|
+| [`esp01.c`](project-src_codes/esp01.c), [`esp01.h`](project-src_codes/esp01.h), [`wifi.h`](project-src_codes/wifi.h) | ESP-01 and ThingSpeak state machine |
+| [`majornithin.uvproj`](project-src_codes/majornithin.uvproj) | Keil project file |
 
 ## 🔌 Hardware and wiring
 
@@ -138,7 +442,7 @@ An active alarm stays on if the finger is removed. The buzzer pulses 300 ms on, 
    git clone <your-repository-url>
    cd <repository-folder>
    ```
-2. **Configure** `firmware/app_config.h`:
+2. **Configure** `project-src_codes/app_config.h`:
    ```c
    #define WIFI_SSID              "REPLACE_WITH_WIFI_SSID"   /* 2.4 GHz network */
    #define WIFI_PASSWORD          "REPLACE_WITH_WIFI_PASSWORD"
@@ -148,7 +452,7 @@ An active alarm stays on if the finger is removed. The buzzer pulses 300 ms on, 
    #define CONTROL_CHANNEL_ID     "..."
    ```
    Do not commit your real values.
-3. **Build:** open `firmware/majornithin.uvproj`. In *Options for Target → Output*, tick **Create HEX File**, then press **F7**.
+3. **Build:** open `project-src_codes/majornithin.uvproj`. In *Options for Target → Output*, tick **Create HEX File**, then press **F7**.
 4. **Flash:** **disconnect the ESP-01 from UART0**. In Flash Magic select LPC2148, your COM port and a 12 MHz oscillator, choose `majornithin.hex`, and start. Enter ISP mode (P0.14 low during reset) if your board does not do it automatically.
 5. **Run:** reconnect the ESP-01 and reset. Expect a short beep and LED flash, then `PATIENT MONITOR` on the OLED. The debug port prints `PATIENT MONITOR V7 START`.
 6. **Measure:** rest a fingertip on the sensor with light, steady pressure. Wait at least 5 s.
@@ -173,30 +477,6 @@ Press the **EINT0 switch**, enter the PIN (demo default `0000`), then press `#`.
 | Day, month, hour, minute, second | 2 digits |
 
 The menu returns home after 15 s without input. Three wrong PINs lock it for 60 s.
-
-## 🖥 OLED screens
-
-These are **mock-ups** of the firmware text layout, not photographs.
-
-![All screens](docs/images/oled_overview.png)
-
-<details>
-<summary><b>Step through the screens</b></summary>
-
-| Home | Admin login | PIN entered |
-|---|---|---|
-| ![](docs/images/oled/01_power_on_home.png) | ![](docs/images/oled/02_interrupt_admin_login.png) | ![](docs/images/oled/03_pin_entered.png) |
-| **Menu** | **HR high** | **HR low** |
-| ![](docs/images/oled/04_configuration_menu.png) | ![](docs/images/oled/05_edit_high_hr.png) | ![](docs/images/oled/06_edit_low_hr.png) |
-| **SpO₂ low** | **Date** | **Day** |
-| ![](docs/images/oled/07_edit_spo2_low.png) | ![](docs/images/oled/08_edit_date_menu.png) | ![](docs/images/oled/09_edit_day.png) |
-| **Month** | **Year** | **Time** |
-| ![](docs/images/oled/10_edit_month.png) | ![](docs/images/oled/11_edit_year.png) | ![](docs/images/oled/12_edit_time_menu.png) |
-| **Hour** | **Minute** | **Second** |
-| ![](docs/images/oled/13_edit_hour.png) | ![](docs/images/oled/14_edit_minute.png) | ![](docs/images/oled/15_edit_second.png) |
-| **Saved** | | |
-| ![](docs/images/oled/16_saved_confirmation.png) | | |
-</details>
 
 ## ☁ ThingSpeak setup
 
@@ -229,7 +509,7 @@ https://api.thingspeak.com/update?api_key=<CONTROL_WRITE_KEY>&field1=110&field2=
 Covers alarm logic and threshold validation only. From the repository root:
 
 ```bash
-gcc -Wall -std=c99 -Ifirmware tests/test_logic.c tests/stubs/stub.c firmware/alert.c firmware/settings.c -o tests/test_logic
+gcc -Wall -std=c99 -Ifirmware tests/test_logic.c tests/stubs/stub.c project-src_codes/alert.c project-src_codes/settings.c -o tests/test_logic
 ./tests/test_logic
 ```
 
@@ -264,49 +544,39 @@ To check uploads without a finger, set `PATIENT_DEMO_MODE` to `1`. It sends fixe
 
 ## 📸 Output results
 
-### Complete hardware setup
+These screens are **mock-ups** of the firmware's OLED text layout, not photographs from the board.
 
-![Complete hardware setup](docs/images/results/hardware_setup.png)
-
-### Normal HR and SpO2 reading
-
-![Normal HR and SpO2 reading](docs/images/results/oled_normal.png)
-
-### Alert condition with LED and buzzer
-
-![Alert condition with LED and buzzer](docs/images/results/oled_alert.png)
-
-### ThingSpeak patient channel graphs
-
-![ThingSpeak patient channel graphs](docs/images/results/thingspeak_patient.png)
-
-### ThingSpeak control channel
-
-![ThingSpeak control channel](docs/images/results/thingspeak_control.png)
-
-### UART1 debug terminal
-
-![UART1 debug terminal](docs/images/results/debug_log.png)
-
-### Expected OLED output (mock-ups)
-
-These show the firmware's screen layout. They are not captured from the board.
-
-**Home screen**
-
-![Home screen](docs/images/oled/01_power_on_home.png)
-
-**Admin login**
-
-![Admin login](docs/images/oled/02_interrupt_admin_login.png)
-
-**Configuration menu**
-
-![Configuration menu](docs/images/oled/04_configuration_menu.png)
-
-**Saved confirmation**
-
-![Saved confirmation](docs/images/oled/16_saved_confirmation.png)
+<table>
+<tr>
+<td align="center" width="33%"><img src="project-images/00_ALL_OLED_SCREENS_OVERVIEW.png" alt="All screens overview" width="100%"><br><sub><b>All screens overview</b></sub></td>
+<td align="center" width="33%"><img src="project-images/01_01_power_on_home.png" alt="Home screen" width="100%"><br><sub><b>Home screen</b></sub></td>
+<td align="center" width="33%"><img src="project-images/02_02_interrupt_admin_login.png" alt="Admin login" width="100%"><br><sub><b>Admin login</b></sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="project-images/03_03_pin_entered.png" alt="PIN entered" width="100%"><br><sub><b>PIN entered</b></sub></td>
+<td align="center" width="33%"><img src="project-images/04_04_configuration_menu.png" alt="Configuration menu" width="100%"><br><sub><b>Configuration menu</b></sub></td>
+<td align="center" width="33%"><img src="project-images/05_05_edit_high_hr.png" alt="Edit HR high" width="100%"><br><sub><b>Edit HR high</b></sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="project-images/06_06_edit_low_hr.png" alt="Edit HR low" width="100%"><br><sub><b>Edit HR low</b></sub></td>
+<td align="center" width="33%"><img src="project-images/07_07_edit_spo2_low.png" alt="Edit SpO₂ low" width="100%"><br><sub><b>Edit SpO₂ low</b></sub></td>
+<td align="center" width="33%"><img src="project-images/08_08_edit_date_menu.png" alt="Date menu" width="100%"><br><sub><b>Date menu</b></sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="project-images/09_09_edit_day.png" alt="Edit day" width="100%"><br><sub><b>Edit day</b></sub></td>
+<td align="center" width="33%"><img src="project-images/10_10_edit_month.png" alt="Edit month" width="100%"><br><sub><b>Edit month</b></sub></td>
+<td align="center" width="33%"><img src="project-images/11_11_edit_year.png" alt="Edit year" width="100%"><br><sub><b>Edit year</b></sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="project-images/12_12_edit_time_menu.png" alt="Time menu" width="100%"><br><sub><b>Time menu</b></sub></td>
+<td align="center" width="33%"><img src="project-images/13_13_edit_hour.png" alt="Edit hour" width="100%"><br><sub><b>Edit hour</b></sub></td>
+<td align="center" width="33%"><img src="project-images/14_14_edit_minute.png" alt="Edit minute" width="100%"><br><sub><b>Edit minute</b></sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="project-images/15_15_edit_second.png" alt="Edit second" width="100%"><br><sub><b>Edit second</b></sub></td>
+<td align="center" width="33%"><img src="project-images/16_16_saved_confirmation.png" alt="Saved confirmation" width="100%"><br><sub><b>Saved confirmation</b></sub></td>
+</tr>
+</table>
 
 ## 🛠 Troubleshooting
 
