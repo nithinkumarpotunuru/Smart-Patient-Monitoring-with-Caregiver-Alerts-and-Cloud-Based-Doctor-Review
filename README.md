@@ -547,7 +547,6 @@ To check uploads without a finger, set `PATIENT_DEMO_MODE` to `1`. It sends fixe
 
 ## 📸 Output results
 
-These screens are **mock-ups** of the firmware's OLED text layout, not photographs from the board.
 
 <table>
 <tr>
