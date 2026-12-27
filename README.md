@@ -347,10 +347,6 @@ These show the firmware's screen layout. They are not captured from the board.
 - Watchdog timer, low-power modes and battery operation
 - Multi-patient dashboard
 
-## 🤝 Contributing
-
-Fork the repository, create a feature branch, run the logic test, and open a pull request describing the hardware you tested on.
-
 ## 👤 Author
 
-**Potnuru Nithin Kumar**, B.Tech ECE, Aditya Institute of Technology and Management, Tekkali
+**Potnuru Nithin Kumar**
