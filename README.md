@@ -7,7 +7,6 @@ Bare-metal firmware that reads heart rate (HR) and SpO₂ from a MAX30102, shows
 
 ![System diagram](https://github.com/nithinkumarpotunuru/Smart-Patient-Monitoring-with-Caregiver-Alerts-and-Cloud-Based-Doctor-Review/blob/main/project-images/Block_Diagram.png)
 
-*Concept illustration. The firmware does not implement the “scheduled alerts” mentioned in this image.*
 
 ## 📑 Contents
 
